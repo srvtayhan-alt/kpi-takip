@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KPI Takip Sistemi</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+<style>
+:root{font-family:Arial, sans-serif;color:#172033;background:#f4f6fa}
+body{margin:0}header{background:#152b49;color:#fff;padding:22px 28px}
+header h1{font-size:22px;margin:0 0 6px}header p{margin:0;color:#d6e0ef;font-size:13px}
+main{max-width:1400px;margin:22px auto;padding:0 18px}
+.panel{background:#fff;border:1px solid #dce2eb;border-radius:12px;padding:18px;margin-bottom:16px;box-shadow:0 2px 8px #152b4908}
+h2{font-size:17px;margin:0 0 14px}.muted{color:#64748b;font-size:13px}
+.controls{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+.field{display:flex;flex-direction:column;gap:6px;min-width:180px}
+label{font-size:12px;color:#475569;font-weight:700}
+input,select,button{font:inherit;border:1px solid #cbd5e1;border-radius:8px;padding:10px;background:white}
+button{cursor:pointer;background:#1e4e82;color:white;border:0;font-weight:700}
+button.secondary{background:#e8eef6;color:#1d3554}button:disabled{opacity:.45;cursor:not-allowed}
+input[type=file]{max-width:360px}
+.status{padding:10px 12px;border-radius:8px;background:#eef4fb;color:#1d3554;font-size:13px;margin-top:10px}
+.status.error{background:#fff0ef;color:#9f2d26}.status.ok{background:#edf8f1;color:#17633a}
+.table-wrap{overflow:auto;border:1px solid #e2e8f0;border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}
+th,td{padding:9px 10px;border-bottom:1px solid #e8edf3;text-align:right}
+th{background:#edf2f8;color:#34445b;font-weight:700;position:sticky;top:0}
+th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:#f8fafc;z-index:1}
+td[contenteditable=true]{background:#fffdf0;outline:none}
+.small{font-size:12px;color:#64748b}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<header><h1>KPI Takip Sistemi</h1><p>Tarayıcı tabanlı çalışma alanı · Excel dosyaları cihazınızda işlenir</p></header>
+<main>
+<section class="panel">
+<h2>1. Ana KPI dosyasını aç</h2>
+<div class="controls">
+<div class="field"><label>Mevcut KPI Excel dosyası</label><input id="masterFile" type="file" accept=".xlsx,.xls"></div>
+<div class="field"><label>Yıl</label><input id="year" type="number" min="2020" max="2100" value="2026"></div>
+<div class="field"><label>Hesaplama bitiş ayı</label><select id="month"></select></div>
+</div>
+<div id="masterStatus" class="status">Önce mevcut KPI çalışma kitabınızı seçin. Dosya sunucuya gönderilmez; tarayıcı belleğinde işlenir.</div>
+</section>
+
+<section class="panel">
+<h2>2. KPI ana ekranı</h2>
+<p class="muted">SL satırları kaynak sayfalardaki günlük SL ve gelen çağrı adediyle ağırlıklandırılır. Forecast satırını ay hücresine tıklayarak düzenleyebilirsiniz.</p>
+<div id="kpiTable" class="table-wrap"><div class="muted" style="padding:16px">Henüz dosya açılmadı.</div></div>
+<div class="actions"><button id="recalc" class="secondary" disabled>KPI'ları yeniden hesapla</button><button id="download" disabled>Güncel Excel'i indir</button></div>
+</section>
+
+<section class="panel">
+<h2>3. Aylık veri yükle / ayı yenile</h2>
+<div class="controls">
+<div class="field"><label>Aylık kaynak Excel dosyası</label><input id="monthFile" type="file" accept=".xlsx,.xls"></div>
+<div class="field"><label>İşlem</label><select id="mode"><option value="replace">Seçili ayı yenile (aynı ayın kayıtlarını değiştir)</option><option value="append">Seçili aya kayıt ekle</option></select></div>
+</div>
+<div id="preview" class="status">Ana dosya açıldıktan sonra aylık dosya seçebilirsiniz.</div>
+<div class="actions"><button id="import" disabled>Önizlemeyi onayla ve içe aktar</button></div>
+</section>
+
+<section class="panel">
+<h2>4. Hesaplama özeti</h2><div id="summary" class="muted">Henüz hesaplama yapılmadı.</div>
+</section>
+<p class="small">Gizlilik notu: Bu uygulama statik bir web sayfasıdır. Seçtiğiniz Excel dosyaları JavaScript ile tarayıcı içinde okunur; uygulama kodu veya barındırma hizmetine Excel içeriği gönderilmez. Harici XLSX kütüphanesi CDN üzerinden yüklenir.</p>
+</main>
+<script>
+const SHEETS = [
+ {name:"TT Mobil", row:2, volumeCol:2, slCol:8},
+ {name:"TT Mobil Prime", row:3, volumeCol:2, slCol:8},
+ {name:"TT Mobil SME", row:4, volumeCol:2, slCol:8},
+ {name:"Mobil Inbound BTK", row:7, volumeCol:2, slCol:8}
+];
+const FORECAST="Mobil Forecaste";
+const MONTHS=["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"];
+const TR={"ocak":0,"şubat":1,"subat":1,"mart":2,"nisan":3,"mayıs":4,"mayis":4,"haziran":5,"temmuz":6,"ağustos":7,"agustos":7,"eylül":8,"eylul":8,"ekim":9,"kasım":10,"kasim":10,"aralık":11,"aralik":11};
+let masterWb=null, pendingWb=null, lastSummary=[];
+const $=id=>document.getElementById(id);
+MONTHS.forEach((m,i)=>{let o=document.createElement("option");o.value=i+1;o.textContent=m;$("month").appendChild(o)});
+$("month").value=11;
+function parseDate(v){
+ if(v instanceof Date && !isNaN(v)) return v;
+ if(typeof v==="number"){let d=XLSX.SSF.parse_date_code(v);if(d)return new Date(d.y,d.m-1,d.d)}
+ if(typeof v==="string"){
+  let m=v.trim().match(/(\d{1,2})\s+([A-Za-zÇĞİÖŞÜçğıöşü]+)\s+(\d{4})/);
+  if(m && TR[m[2].toLocaleLowerCase("tr-TR")]!==undefined)return new Date(+m[3],TR[m[2].toLocaleLowerCase("tr-TR")],+m[1]);
+  let d=new Date(v);if(!isNaN(d))return d;
+ }
+ return null;
+}
+function dateAt(ws,r){return parseDate(ws[XLSX.utils.encode_cell({r,c:1})]?.v)}
+function rowsFor(ws,year,month){
+ let out=[]; if(!ws||!ws["!ref"])return out;
+ let range=XLSX.utils.decode_range(ws["!ref"]);
+ for(let r=2;r<=range.e.r;r++){
+  let d=dateAt(ws,r); if(d&&d.getFullYear()===year&&(month==null||d.getMonth()+1===month)){
+   let vals=[];for(let c=0;c<=range.e.c;c++) vals.push(ws[XLSX.utils.encode_cell({r,c})]?.v);
+   out.push({date:d,vals});
+  }
+ }
+ return out;
+}
+function weighted(rows,volCol,slCol){
+ let total=0,weightedSum=0;
+ rows.forEach(x=>{let v=Number(x.vals[volCol]),s=Number(x.vals[slCol]);if(Number.isFinite(v)&&Number.isFinite(s)&&v>0){total+=v;weightedSum+=v*s}});
+ return {value:total?weightedSum/total:null,total};
+}
+function cell(ws,r,c){return ws[XLSX.utils.encode_cell({r,c})]}
+function setCell(ws,r,c,v){let a=XLSX.utils.encode_cell({r,c});ws[a]={t:typeof v==="number"?"n":"s",v};}
+function sheetExists(wb,n){return wb.Sheets[n]}
+function calc(){
+ if(!masterWb)return;
+ let year=+$("year").value, through=+$("month").value, k=masterWb.Sheets["KPI"];
+ if(!k){$("masterStatus").className="status error";$("masterStatus").textContent="KPI sayfası bulunamadı.";return}
+ let result=[];
+ SHEETS.forEach(meta=>{
+  let ws=sheetExists(masterWb,meta.name); if(!ws)return;
+  let monthVals=[];
+  for(let m=1;m<=12;m++){
+   let a=weighted(rowsFor(ws,year,m),meta.volumeCol,meta.slCol);monthVals[m]=a.value;
+   setCell(k,meta.row,1+m,a.value);
+  }
+  for(let q=0;q<4;q++){
+   let arr=[monthVals[q*3+1],monthVals[q*3+2],monthVals[q*3+3]].filter(x=>x!==null);
+   setCell(k,meta.row,13+q,arr.length?arr.reduce((a,b)=>a+b,0)/arr.length:null);
+  }
+  let ytd=weighted(rowsFor(ws,year,null).filter(x=>x.date.getMonth()+1<=through),meta.volumeCol,meta.slCol);
+  setCell(k,meta.row,18,ytd.value);
+  result.push({name:meta.name,months:monthVals,ytd:ytd.value,volume:ytd.total});
+ });
+ // Forecast row and manual Q-table remain untouched; update YTD label.
+ setCell(k,0,18,`${year} YTD (Ocak - ${MONTHS[through-1]})`);
+ $("summary").innerHTML=result.map(x=>`<div><b>${x.name}</b> · YTD: ${fmt(x.ytd)} · Gelen çağrı: ${Math.round(x.volume).toLocaleString("tr-TR")}</div>`).join("");
+ renderKpi();$("download").disabled=false;
+}
+function fmt(v){return v===null||v===undefined||!Number.isFinite(Number(v))?"—":(Number(v)*100).toFixed(2)+"%"}
+function renderKpi(){
+ let k=masterWb.Sheets.KPI, rows=[2,3,4,7,10], html="<table><thead><tr><th>KPI</th>"+MONTHS.map(x=>`<th>${x}</th>`).join("")+"<th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th><th>YTD</th></tr></thead><tbody>";
+ rows.forEach(r=>{
+  let label=cell(k,r-1,0)?.v??"";
+  html+=`<tr><td>${String(label)}</td>`;
+  for(let m=1;m<=12;m++){
+   let v=cell(k,r-1,m)?.v, editable=(r===10);
+   html+=`<td ${editable?`contenteditable="true" data-row="${r-1}" data-col="${m}" title="Düzenlemek için tıklayın"`:""}>${v===undefined||v===null?"":(Number(v)*100).toFixed(2)+"%"}</td>`;
+  }
+  for(let c=13;c<=16;c++){let v=cell(k,r-1,c)?.v;html+=`<td>${v==null?"":(Number(v)*100).toFixed(2)+"%"}</td>`}
+  let y=cell(k,r-1,18)?.v;html+=`<td>${y==null?"":(Number(y)*100).toFixed(2)+"%"}</td></tr>`;
+ });
+ html+="</tbody></table>";$("kpiTable").innerHTML=html;
+ $("kpiTable").querySelectorAll('[contenteditable="true"]').forEach(td=>td.addEventListener("blur",()=>{
+  let raw=td.textContent.trim().replace("%","").replace(",",".");let n=Number(raw);
+  if(raw!==""&&Number.isFinite(n)){setCell(k,Number(td.dataset.row),Number(td.dataset.col),n/100);td.textContent=(n).toFixed(2)+"%"}
+  else if(raw===""){delete k[XLSX.utils.encode_cell({r:Number(td.dataset.row),c:Number(td.dataset.col)})];}
+ }));
+}
+function status(id,msg,type=""){ $(id).className="status "+type;$(id).textContent=msg; }
+$("masterFile").addEventListener("change",async e=>{
+ let f=e.target.files[0];if(!f)return;
+ try{masterWb=XLSX.read(await f.arrayBuffer(),{type:"array",cellDates:true,cellStyles:true});calc();$("recalc").disabled=false;status("masterStatus",`Dosya açıldı: ${f.name}. Sayfalar: ${masterWb.SheetNames.join(", ")}`,"ok");}
+ catch(err){status("masterStatus","Dosya okunamadı: "+err.message,"error")}
+});
+$("recalc").onclick=calc;
+$("monthFile").addEventListener("change",async e=>{
+ let f=e.target.files[0];if(!f)return;if(!masterWb){status("preview","Önce ana KPI dosyasını açın.","error");return}
+ try{
+  pendingWb=XLSX.read(await f.arrayBuffer(),{type:"array",cellDates:true,cellStyles:true});
+  let year=+$("year").value,month=+$("month").value,lines=[],issues=[];
+  [...SHEETS.map(x=>x.name),FORECAST].forEach(name=>{
+   let ws=pendingWb.Sheets[name];if(!ws){issues.push(`${name}: sayfa bulunamadı`);return}
+   let rr=rowsFor(ws,year,month),dates=rr.map(x=>x.date.toISOString().slice(0,10)),unique=new Set(dates);
+   lines.push(`${name}: ${rr.length} kayıt, ${unique.size} farklı gün, ${dates.length-unique.size} tekrarlı tarih`);
+   if(!rr.length)issues.push(`${name}: seçilen ay için kayıt bulunamadı`);
+   if(unique.size!==dates.length)issues.push(`${name}: tekrarlı tarih var`);
+  });
+  status("preview",lines.join("\n")+(issues.length?"\nKontrol: "+issues.join(" | "):"\nÖnizleme uygun görünüyor. İçe aktarabilirsiniz."),issues.length?"error":"ok");
+  $("preview").style.whiteSpace="pre-line";$("import").disabled=issues.length>0;
+ }catch(err){status("preview","Dosya okunamadı: "+err.message,"error");$("import").disabled=true}
+});
+$("import").onclick=()=>{
+ if(!pendingWb||!masterWb)return;
+ let year=+$("year").value,month=+$("month").value,mode=$("mode").value;
+ try{
+  SHEETS.concat([{name:FORECAST}]).forEach(meta=>{
+   let src=pendingWb.Sheets[meta.name],dst=masterWb.Sheets[meta.name], incoming=rowsFor(src,year,month);
+   let existing=rowsFor(dst,null,null).filter(x=>!(x.date.getFullYear()===year&&x.date.getMonth()+1===month));
+   if(mode==="append")existing=rowsFor(dst,null,null);
+   let all=existing.concat(incoming).sort((a,b)=>a.date-b.date);
+   let ref=XLSX.utils.decode_range(dst["!ref"]||"A1");
+   // Clear only existing data area; retain headers and summary rows 1-2.
+   for(let r=2;r<=ref.e.r;r++)for(let c=0;c<=ref.e.c;c++){let a=XLSX.utils.encode_cell({r,c});if(dst[a])delete dst[a]}
+   all.forEach((item,i)=>item.vals.forEach((v,c)=>{if(v!==undefined)setCell(dst,i+2,c,v)}));
+   dst["!ref"]=XLSX.utils.encode_range({s:{r:0,c:0},e:{r:Math.max(2,all.length+1),c:ref.e.c}});
+  });
+  calc();status("preview",`${MONTHS[month-1]} ${year} verileri içe aktarıldı. Ana dosyanızı indirerek yedekleyin.`,"ok");pendingWb=null;$("monthFile").value="";$("import").disabled=true;
+ }catch(err){status("preview","İçe aktarma hatası: "+err.message,"error")}
+};
+$("download").onclick=()=>{
+ if(!masterWb)return;
+ let year=+$("year").value,month=+$("month").value;
+ XLSX.writeFile(masterWb,`KPI_Takip_${year}_${String(month).padStart(2,"0")}.xlsx`,{cellStyles:true,bookType:"xlsx"});
+};
+</script>
+</body></html>
